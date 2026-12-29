@@ -1,0 +1,123 @@
+#include <SPI.h>
+#include <MFRC522.h>
+
+/*
+  ========================================================================
+  LED WIRING GUIDE FOR ARDUINO MEGA:
+  ========================================================================
+  1. GROUND (GND):
+     - Connect Arduino GND pin to the Breadboard (-) Rail (Blue line).
+
+  2. GREEN LED (Card 1 Trigger - Green Light):
+     - Long Leg (+ / Anode)  -> Arduino Pin 3
+     - Short Leg (- / Cathode) -> 220Ω Resistor -> Breadboard (-) Rail (GND)
+
+  3. RED LED (Card 2 Trigger - Red Light):
+     - Long Leg (+ / Anode)  -> Arduino Pin 2
+     - Short Leg (- / Cathode) -> 220Ω Resistor -> Breadboard (-) Rail (GND)
+  ========================================================================
+*/
+
+// Pin definitions for Arduino Mega 2560 SPI
+#define SS_PIN 53
+#define RST_PIN 9
+
+// LED Pins
+#define RED_LED_PIN 2
+#define GREEN_LED_PIN 3
+
+
+// MFRC522 Instance
+MFRC522 myRFID(SS_PIN, RST_PIN);
+
+// Set your two card UIDs here (UPPERCASE with spaces)
+const String CARD1_UID = "83 EA C4 11"; // Card 1 (e.g., White Card)
+const String CARD2_UID = "21 03 75 E9"; // Card 2 (Replace with your Blue Tag's UID)
+
+void setup() 
+{
+  Serial.begin(9600);   // Initialize serial communication with PC
+  SPI.begin();          // Initialize SPI bus
+  myRFID.PCD_Init();    // Initialize MFRC522 reader
+  
+  // Boost antenna gain to MAXIMUM (48 dB) to read weak/small key fob tags
+  myRFID.PCD_SetAntennaGain(MFRC522::RxGain_max);
+
+  // Configure LED pins
+  pinMode(RED_LED_PIN, OUTPUT);
+  pinMode(GREEN_LED_PIN, OUTPUT);
+
+  // Initial LED State (Both OFF)
+  digitalWrite(RED_LED_PIN, LOW);
+  digitalWrite(GREEN_LED_PIN, LOW);
+
+  Serial.println("Dual RFID Reader Ready. Awaiting Scans...");
+}
+
+void loop() 
+{
+  // Look for new RFID card
+  if (!myRFID.PICC_IsNewCardPresent() || !myRFID.PICC_ReadCardSerial()) 
+  {
+    return;
+  }
+
+  // Format scanned UID into a readable hex string
+  String scannedUID = "";
+  for (byte i = 0; i < myRFID.uid.size; i++) 
+  {
+     if (myRFID.uid.uidByte[i] < 0x10) {
+       scannedUID.concat("0");
+     }
+     scannedUID.concat(String(myRFID.uid.uidByte[i], HEX));
+     if (i < myRFID.uid.size - 1) {
+       scannedUID.concat(" ");
+     }
+  }
+  scannedUID.toUpperCase();
+
+  if (scannedUID == CARD1_UID) 
+  {
+    // --- CARD 1 SCANNED ---
+    digitalWrite(GREEN_LED_PIN, HIGH);
+    digitalWrite(RED_LED_PIN, LOW);
+    
+    // Send trigger message to Python PC script for Card 1
+    Serial.print("ACTION_TRIGGER:CARD_1|UID:");
+    Serial.println(scannedUID);
+
+    delay(3000); // Keep Green LED on for 3 seconds
+    digitalWrite(GREEN_LED_PIN, LOW);
+  } 
+  else if (scannedUID == CARD2_UID) 
+  {
+    // --- CARD 2 SCANNED ---
+    digitalWrite(RED_LED_PIN, LOW);
+    digitalWrite(GREEN_LED_PIN, HIGH);
+
+    // Send trigger message to Python PC script for Card 2
+    Serial.print("ACTION_TRIGGER:CARD_2|UID:");
+    Serial.println(scannedUID);
+
+    delay(3000); // Keep Red LED on for 3 seconds
+    digitalWrite(GREEN_LED_PIN, LOW);
+  } 
+  else 
+  {
+    // --- UNKNOWN TAG SCANNED ---
+    // Flash both LEDs briefly for unrecognized tags
+    digitalWrite(RED_LED_PIN, HIGH);
+    digitalWrite(GREEN_LED_PIN, HIGH);
+
+    Serial.print("ACCESS_DENIED|UID:");
+    Serial.println(scannedUID);
+
+    delay(1000); // Keep LEDs on briefly
+    digitalWrite(RED_LED_PIN, LOW);
+    digitalWrite(GREEN_LED_PIN, LOW);
+  }
+
+  // Halt PICC to prevent duplicate scans
+  myRFID.PICC_HaltA();
+  myRFID.PCD_StopCrypto1();
+}
